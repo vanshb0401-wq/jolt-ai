@@ -14,26 +14,26 @@ const firebaseConfig = {
 };
 
 const chapters = [
-[1,"Travel graphs",30,"Distance from graphs; drawing travel graphs; time taken; average speed; journeys with several parts; interpreting travel graphs."],
-[2,"Working with numbers",51,"Range of values for a corrected number; fractions and decimals; fraction operations; reciprocals; recurring decimals; standard form."],
-[3,"Probability",63,"Mutually exclusive and independent events; adding and multiplying probabilities; tree diagrams; Venn diagrams."],
-[4,"Percentages",82,"Percentage increase and decrease; income tax; sale reductions; original quantities; interest; compound percentages."],
-[5,"Ratio and proportion",102,"Direct and inverse proportion; ratios; division in a ratio."],
-[6,"Algebraic products",128,"Brackets; products of two brackets; patterns; important products; expansions; identities and equations."],
-[7,"Algebraic factors",141,"Factors; common factors; factorising quadratic expressions; difference of two squares."],
-[8,"Organising and summarising data",154,"Large data sets; stem-and-leaf diagrams; mean; median; cumulative frequency; interquartile range."],
-[9,"Formulas",180,"Constructing formulas; substitution; changing the subject; nth term; arithmetic and geometric progressions."],
-[10,"Simultaneous equations",197,"Solving simultaneous equations; special cases; word problems; graphical solutions."],
-[11,"Quadratic equations",219,"Solving quadratic equations; factorisation; forming equations; trial and improvement."],
-[12,"Graphs",235,"Straight lines; parabolas; quadratic, cubic and reciprocal graphs; inverse proportion; gradients."],
-[13,"Areas and volumes",264,"Trapezium area; units; arcs and sectors; prism volume; imperial units; dimensions of a formula."],
-[14,"Transformations",284,"Negative scale factors; invariant points; reflections; rotations; compound transformations; vectors; translations."],
-[15,"Similar figures",305,"Similar figures and triangles; corresponding vertices and sides; scale factors; missing lengths."],
-[16,"Trigonometry: tangent of an angle",340,"Tangent ratio; sides of a right-angled triangle; finding sides and angles using tangent."],
-[17,"Sine and cosine of an angle",361,"Sine and cosine ratios; all three trigonometric ratios; hypotenuse; applications."],
-[18,"Problems in three dimensions",379,"Solids; cubes; cuboids; prisms; pyramids; cones; spheres."],
-[19,"Geometry and proof",390,"Deductive proof; disproving a hypothesis; circle facts; tangents; tangent property."],
-[20,"Congruent triangles",402,"Congruence tests; parallelograms; quadrilaterals; constructions; angle bisectors; perpendicular bisectors."]
+  [1,"Travel graphs",30,"Distance from graphs; drawing travel graphs; time taken; average speed; journeys with several parts; interpreting travel graphs."],
+  [2,"Working with numbers",51,"Range of values for a corrected number; fractions and decimals; fraction operations; reciprocals; recurring decimals; standard form."],
+  [3,"Probability",63,"Mutually exclusive and independent events; adding and multiplying probabilities; tree diagrams; Venn diagrams."],
+  [4,"Percentages",82,"Percentage increase and decrease; income tax; sale reductions; original quantities; interest; compound percentages."],
+  [5,"Ratio and proportion",102,"Direct and inverse proportion; ratios; division in a ratio."],
+  [6,"Algebraic products",128,"Brackets; products of two brackets; patterns; important products; expansions; identities and equations."],
+  [7,"Algebraic factors",141,"Factors; common factors; factorising quadratic expressions; difference of two squares."],
+  [8,"Organising and summarising data",154,"Large data sets; stem-and-leaf diagrams; mean; median; cumulative frequency; interquartile range."],
+  [9,"Formulas",180,"Constructing formulas; substitution; changing the subject; nth term; arithmetic and geometric progressions."],
+  [10,"Simultaneous equations",197,"Solving simultaneous equations; special cases; word problems; graphical solutions."],
+  [11,"Quadratic equations",219,"Solving quadratic equations; factorisation; forming equations; trial and improvement."],
+  [12,"Graphs",235,"Straight lines; parabolas; quadratic, cubic and reciprocal graphs; inverse proportion; gradients."],
+  [13,"Areas and volumes",264,"Trapezium area; units; arcs and sectors; prism volume; imperial units; dimensions of a formula."],
+  [14,"Transformations",284,"Negative scale factors; invariant points; reflections; rotations; compound transformations; vectors; translations."],
+  [15,"Similar figures",305,"Similar figures and triangles; corresponding vertices and sides; scale factors; missing lengths."],
+  [16,"Trigonometry: tangent of an angle",340,"Tangent ratio; sides of a right-angled triangle; finding sides and angles using tangent."],
+  [17,"Sine and cosine of an angle",361,"Sine and cosine ratios; all three trigonometric ratios; hypotenuse; applications."],
+  [18,"Problems in three dimensions",379,"Solids; cubes; cuboids; prisms; pyramids; cones; spheres."],
+  [19,"Geometry and proof",390,"Deductive proof; disproving a hypothesis; circle facts; tangents; tangent property."],
+  [20,"Congruent triangles",402,"Congruence tests; parallelograms; quadrilaterals; constructions; angle bisectors; perpendicular bisectors."]
 ];
 
 let selected = "";
@@ -93,7 +93,7 @@ function showLogin() {
     $("loginError").textContent = "";
 
     try {
-      await firebaseAuth.signInWithPopup(googleProvider);
+      await signInWithPopup(firebaseAuth, googleProvider);
     } catch (error) {
       $("loginError").textContent =
         error.message || "Sign-in failed. Please try again.";
@@ -192,7 +192,6 @@ function choose(n) {
   }
 }
 
-// Remove unnecessary math delimiters from simple answers
 function cleanAnswer(answer) {
   return String(answer || "")
     .replace(/\$\$([\s\S]*?)\$\$/g, "$1")
@@ -262,7 +261,14 @@ async function send(prompt) {
       body: form
     });
 
-    const data = await r.json();
+    const responseText = await r.text();
+    let data = {};
+    try {
+      data = responseText ? JSON.parse(responseText) : {};
+    } catch {
+      throw new Error(`The Jolt server returned an unexpected response (${r.status}).`);
+    }
+
     if (!r.ok) throw new Error(data.error || `Server error ${r.status}`);
 
     const answer = cleanAnswer(data.reply || "Hmm, let's try that again!");
@@ -288,9 +294,12 @@ async function refreshMyBooks() {
     const headers = await authHeaders();
     const r = await fetch(`${API_BASE}/api/my-textbooks`, { headers });
     const d = await r.json();
+
     if (!r.ok) throw new Error(d.error || "Could not load PDFs");
+
     const items = d.books || [];
     const shared = "Shared STP Mathematics 9 book is available to everyone.";
+
     $("bookStatus").textContent = items.length
       ? `${shared} Your private PDFs: ${items.map(b => `${b.title} (${b.pages} pages)`).join(" · ")}`
       : `${shared} No personal PDFs added yet.`;
@@ -334,20 +343,32 @@ function initApp() {
     requireLogin();
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
+
     for (const f of files) {
       $("bookStatus").textContent = `Uploading and indexing ${f.name}…`;
+
       const form = new FormData();
       form.append("file", f);
+
       try {
         const headers = await authHeaders();
-        const r = await fetch(`${API_BASE}/api/textbook`, { method: "POST", headers, body: form });
+        const r = await fetch(`${API_BASE}/api/textbook`, {
+          method: "POST",
+          headers,
+          body: form
+        });
+
         const d = await r.json();
         if (!r.ok) throw new Error(d.error || "Upload failed");
-        add("assistant", `Nice! I've added ${d.title} to your private PDFs (${d.pages} pages). I'll search it when it helps answer your maths questions.`);
+
+        add("assistant",
+          `Nice! I've added ${d.title} to your private PDFs (${d.pages} pages). I'll search it when it helps answer your maths questions.`
+        );
       } catch (err) {
         add("assistant", `I couldn't add ${f.name}: ${err.message}`);
       }
     }
+
     $("bookInput").value = "";
     await refreshMyBooks();
   };
@@ -373,7 +394,7 @@ function initApp() {
 async function startJolt() {
   const [
     { initializeApp },
-    { getAuth, GoogleAuthProvider, onAuthStateChanged, signOut }
+    { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut }
   ] = await Promise.all([
     import("https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js"),
     import("https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js")
