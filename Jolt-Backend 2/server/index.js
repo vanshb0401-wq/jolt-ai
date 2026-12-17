@@ -15,29 +15,41 @@ const root = path.resolve(__dirname, "..");
 const publicDir = path.join(root, "public");
 const dataDir = path.join(root, "data");
 const bookPath = path.join(dataDir, "textbook.json");
+
 const app = express();
 
-// Allow the published Jolt frontend to call this backend.
-const allowedOrigins = new Set([
+// CORS: allow the main Netlify site and its deploy previews
+const allowedOrigins = [
   "https://luxury-gumption-92086c.netlify.app"
-]);
+];
 
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  if (origin && allowedOrigins.has(origin)) {
+
+  const isAllowed =
+    allowedOrigins.includes(origin) ||
+    /^https:\/\/[a-z0-9-]+--luxury-gumption-92086c\.netlify\.app$/i.test(origin || "");
+
+  if (isAllowed) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
   }
-  if (req.method === "OPTIONS") return res.sendStatus(204);
+
+  if (req.method === "OPTIONS") {
+    return res.sendStatus(isAllowed ? 204 : 403);
+  }
+
   next();
 });
 
 app.set("trust proxy", 1);
+
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(express.json({ limit: "2mb" }));
 app.use(express.static(publicDir));
+
 app.use("/api/", rateLimit({
   windowMs: 60_000,
   limit: 30,
@@ -57,8 +69,9 @@ const upload = multer({
 
 const groq = () => {
   if (!process.env.GROQ_API_KEY) {
-    throw new Error("The server is missing GROQ_API_KEY. Add it to the private .env file.");
+    throw new Error("The server is missing GROQ_API_KEY. Add it to Railway Variables.");
   }
+
   return new OpenAI({
     apiKey: process.env.GROQ_API_KEY,
     baseURL: "https://api.groq.com/openai/v1"
@@ -82,10 +95,12 @@ function splitIntoChunks(text, size = 1400, overlap = 180) {
 
   for (let start = 0; start < clean.length; start += size - overlap) {
     const part = clean.slice(start, start + size).trim();
+
     if (part.length > 80) {
       chunks.push({ text: part, index: chunks.length + 1 });
     }
   }
+
   return chunks;
 }
 
@@ -100,9 +115,11 @@ function retrieve(chunks, question, count = 5) {
   return chunks.map(c => {
     const words = terms(c.text);
     let score = 0;
+
     for (const w of words) {
       if (q.has(w)) score++;
     }
+
     return { ...c, score };
   })
   .filter(c => c.score > 0)
@@ -112,6 +129,7 @@ function retrieve(chunks, question, count = 5) {
 
 app.get("/api/health", async (_req, res) => {
   const book = await getBook();
+
   res.json({
     ok: true,
     service: "Jolt",
@@ -152,8 +170,10 @@ app.post("/api/textbook", upload.single("file"), async (req, res) => {
       pages: record.pages,
       chunks: chunks.length
     });
+
   } catch (err) {
     console.error("Textbook import:", err);
+
     res.status(500).json({
       error: err.message || "Textbook import failed."
     });
@@ -243,6 +263,7 @@ ${textbookContext}`;
         type: "input_image",
         image_url: dataUrl
       });
+
     } else if (req.file) {
       userContent.push({
         type: "input_text",
@@ -267,12 +288,14 @@ ${textbookContext}`;
           if (part.type === "input_text") {
             return { type: "text", text: part.text };
           }
+
           if (part.type === "input_image") {
             return {
               type: "image_url",
               image_url: { url: part.image_url }
             };
           }
+
           return null;
         }).filter(Boolean);
 
