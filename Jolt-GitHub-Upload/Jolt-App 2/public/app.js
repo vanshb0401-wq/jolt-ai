@@ -43,7 +43,9 @@ let currentUser = null;
 let firebaseAuth = null;
 let googleProvider = null;
 let firebaseSignOut = null;
-let signInWithPopup = null;
+
+// FIX: Make the Firebase sign-in function available to the login button.
+let firebaseSignInWithPopup = null;
 
 function showLogin() {
   if ($("joltLogin")) return;
@@ -94,7 +96,11 @@ function showLogin() {
     $("loginError").textContent = "";
 
     try {
-      await signInWithPopup(firebaseAuth, googleProvider);
+      if (!firebaseSignInWithPopup) {
+        throw new Error("Google sign-in is still loading. Please refresh.");
+      }
+
+      await firebaseSignInWithPopup(firebaseAuth, googleProvider);
     } catch (error) {
       $("loginError").textContent =
         error.message || "Sign-in failed. Please try again.";
@@ -411,10 +417,10 @@ async function startJolt() {
   const firebaseApp = initializeApp(firebaseConfig);
   firebaseAuth = getAuth(firebaseApp);
   googleProvider = new GoogleAuthProvider();
-  firebaseSignOut = signOut;
 
-  // Store the modular sign-in function for the login button.
-  window.joltSignInWithPopup = signInWithPopup;
+  // FIX: Save the imported function where showLogin() can access it.
+  firebaseSignInWithPopup = signInWithPopup;
+  firebaseSignOut = signOut;
 
   showLogin();
 
@@ -447,13 +453,10 @@ async function startJolt() {
   });
 }
 
-// Login button uses the Firebase modular function loaded at startup.
-const signInWithPopup = (...args) =>
-  window.joltSignInWithPopup(...args);
-
 startJolt().catch(error => {
   console.error("Jolt startup:", error);
   showLogin();
+
   if ($("loginError")) {
     $("loginError").textContent =
       "Jolt couldn't start. Please refresh and try again.";
