@@ -1,6 +1,6 @@
 
 const $ = id => document.getElementById(id);
-const API_BASE = "https://jolt-ai-production.up.railway.app";
+const API_BASE = "https://jolt-ai-production.up.railway.app".replace(/\/$/, "");
 
 // Firebase configuration
 const firebaseConfig = {
@@ -43,6 +43,7 @@ let currentUser = null;
 let firebaseAuth = null;
 let googleProvider = null;
 let firebaseSignOut = null;
+let signInWithPopup = null;
 
 function showLogin() {
   if ($("joltLogin")) return;
@@ -263,6 +264,7 @@ async function send(prompt) {
 
     const responseText = await r.text();
     let data = {};
+
     try {
       data = responseText ? JSON.parse(responseText) : {};
     } catch {
@@ -394,7 +396,13 @@ function initApp() {
 async function startJolt() {
   const [
     { initializeApp },
-    { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut }
+    {
+      getAuth,
+      GoogleAuthProvider,
+      onAuthStateChanged,
+      signInWithPopup,
+      signOut
+    }
   ] = await Promise.all([
     import("https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js"),
     import("https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js")
@@ -404,6 +412,9 @@ async function startJolt() {
   firebaseAuth = getAuth(firebaseApp);
   googleProvider = new GoogleAuthProvider();
   firebaseSignOut = signOut;
+
+  // Store the modular sign-in function for the login button.
+  window.joltSignInWithPopup = signInWithPopup;
 
   showLogin();
 
@@ -436,11 +447,17 @@ async function startJolt() {
   });
 }
 
+// Login button uses the Firebase modular function loaded at startup.
+const signInWithPopup = (...args) =>
+  window.joltSignInWithPopup(...args);
+
 startJolt().catch(error => {
   console.error("Jolt startup:", error);
   showLogin();
-  $("loginError").textContent =
-    "Jolt couldn't start. Please refresh and try again.";
+  if ($("loginError")) {
+    $("loginError").textContent =
+      "Jolt couldn't start. Please refresh and try again.";
+  }
 });
 
 if ("serviceWorker" in navigator) {
