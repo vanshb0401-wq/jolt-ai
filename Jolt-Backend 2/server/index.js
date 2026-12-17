@@ -17,6 +17,23 @@ const dataDir = path.join(root, "data");
 const bookPath = path.join(dataDir, "textbook.json");
 const app = express();
 
+// Allow the published Jolt frontend to call this backend.
+const allowedOrigins = new Set([
+  "https://luxury-gumption-92086c.netlify.app"
+]);
+
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin && allowedOrigins.has(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  }
+  if (req.method === "OPTIONS") return res.sendStatus(204);
+  next();
+});
+
 app.set("trust proxy", 1);
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(express.json({ limit: "2mb" }));
