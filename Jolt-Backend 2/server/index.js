@@ -14,11 +14,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
 const publicDir = path.join(root, "public");
 const dataDir = path.join(root, "data");
+const uploadDir = path.join(root, "uploads");
 const bookPath = path.join(dataDir, "textbook.json");
 
 const app = express();
 
-// CORS: allow the main Netlify site and its deploy previews
+// CORS
 const allowedOrigins = [
   "https://luxury-gumption-92086c.netlify.app"
 ];
@@ -45,7 +46,6 @@ app.use((req, res, next) => {
 });
 
 app.set("trust proxy", 1);
-
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(express.json({ limit: "2mb" }));
 app.use(express.static(publicDir));
@@ -57,15 +57,41 @@ app.use("/api/", rateLimit({
   legacyHeaders: false
 }));
 
+// Temporary disk-based upload storage
 const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 35 * 1024 * 1024, files: 1 },
+  storage: multer.diskStorage({
+    destination: async (_req, _file, cb) => {
+      try {
+        await fs.mkdir(uploadDir, { recursive: true });
+        cb(null, uploadDir);
+      } catch (err) {
+        cb(err);
+      }
+    },
+    filename: (_req, file, cb) => {
+      const safeName =
+        `${Date.now()}-${file.originalname.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+      cb(null, safeName);
+    }
+  }),
+  limits: {
+    fileSize: 350 * 1024 * 1024,
+    files: 1
+  },
   fileFilter: (_req, file, cb) => {
-    const ok = file.mimetype === "application/pdf" ||
+    const ok =
+      file.mimetype === "application/pdf" ||
       file.mimetype.startsWith("image/");
+
     cb(ok ? null : new Error("Upload a PDF or an image."), ok);
   }
 });
+
+async function removeUploadedFile(file) {
+  if (file?.path) {
+    await fs.unlink(file.path).catch(() => {});
+  }
+}
 
 const groq = () => {
   if (!process.env.GROQ_API_KEY) {
@@ -89,7 +115,8 @@ async function getBook() {
 function splitIntoChunks(text, size = 1400, overlap = 180) {
   const clean = text.replace(/\r/g, "")
     .replace(/[ \t]+/g, " ")
-    .replace(/\n{3,}/g, "\n\n").trim();
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 
   const chunks = [];
 
@@ -97,7 +124,10 @@ function splitIntoChunks(text, size = 1400, overlap = 180) {
     const part = clean.slice(start, start + size).trim();
 
     if (part.length > 80) {
-      chunks.push({ text: part, index: chunks.length + 1 });
+      chunks.push({
+        text: part,
+        index: chunks.length + 1
+      });
     }
   }
 
@@ -127,6 +157,7 @@ function retrieve(chunks, question, count = 5) {
   .slice(0, count);
 }
 
+// Health check
 app.get("/api/health", async (_req, res) => {
   const book = await getBook();
 
@@ -134,22 +165,27 @@ app.get("/api/health", async (_req, res) => {
     ok: true,
     service: "Jolt",
     textbookLoaded: book.chunks.length > 0,
-    textbookChunks: book.chunks.length
+    textbookChunks: book.chunks.length,
+    uploadLimitMB: 350
   });
 });
 
+// Textbook upload and indexing
 app.post("/api/textbook", upload.single("file"), async (req, res) => {
   try {
     if (!req.file || req.file.mimetype !== "application/pdf") {
-      return res.status(400).json({ error: "Choose a PDF textbook." });
+      return res.status(400).json({
+        error: "Choose a PDF textbook."
+      });
     }
 
-    const parsed = await pdfParse(req.file.buffer);
+    const buffer = await fs.readFile(req.file.path);
+    const parsed = await pdfParse(buffer);
     const chunks = splitIntoChunks(parsed.text || "");
 
     if (!chunks.length) {
       return res.status(422).json({
-        error: "I couldn't extract selectable text from this PDF. It may be scanned; use an OCR-readable PDF."
+        error: "No selectable text was found. This PDF may need OCR."
       });
     }
 
@@ -162,7 +198,11 @@ app.post("/api/textbook", upload.single("file"), async (req, res) => {
       importedAt: new Date().toISOString()
     };
 
-    await fs.writeFile(bookPath, JSON.stringify(record), "utf8");
+    await fs.writeFile(
+      bookPath,
+      JSON.stringify(record),
+      "utf8"
+    );
 
     res.json({
       ok: true,
@@ -177,9 +217,13 @@ app.post("/api/textbook", upload.single("file"), async (req, res) => {
     res.status(500).json({
       error: err.message || "Textbook import failed."
     });
+
+  } finally {
+    await removeUploadedFile(req.file);
   }
 });
 
+// AI chat
 app.post("/api/chat", upload.single("file"), async (req, res) => {
   try {
     const message = String(req.body.message || "").trim();
@@ -227,12 +271,12 @@ Use uploaded textbook extracts when relevant and preserve their terminology. If 
 
 You may still explain the general maths method, clearly distinguishing it from textbook-derived content.
 
-If the student asks a general maths question, answer it directly rather than repeating a welcome message.
-
 Uploaded textbook extracts:
 ${textbookContext}`;
 
-    const input = [];
+    const messages = [
+      { role: "system", content: instructions }
+    ];
 
     for (const item of Array.isArray(history) ? history.slice(-8) : []) {
       if (
@@ -240,7 +284,7 @@ ${textbookContext}`;
         ["user", "assistant"].includes(item.role) &&
         typeof item.content === "string"
       ) {
-        input.push({
+        messages.push({
           role: item.role,
           content: item.content.slice(0, 4000)
         });
@@ -251,57 +295,34 @@ ${textbookContext}`;
 
     if (message) {
       userContent.push({
-        type: "input_text",
+        type: "text",
         text: message
       });
     }
 
     if (req.file && req.file.mimetype.startsWith("image/")) {
-      const dataUrl = `data:${req.file.mimetype};base64,${req.file.buffer.toString("base64")}`;
+      const imageBuffer = await fs.readFile(req.file.path);
+      const dataUrl =
+        `data:${req.file.mimetype};base64,${imageBuffer.toString("base64")}`;
 
       userContent.push({
-        type: "input_image",
-        image_url: dataUrl
+        type: "image_url",
+        image_url: { url: dataUrl }
       });
 
     } else if (req.file) {
       userContent.push({
-        type: "input_text",
-        text: `Student attached ${req.file.originalname}. This endpoint accepts image questions; upload textbook PDFs using the textbook button.`
+        type: "text",
+        text: `Student attached ${req.file.originalname}. Upload textbook PDFs using the textbook button.`
       });
     }
 
-    input.push({
+    messages.push({
       role: "user",
-      content: userContent
+      content: userContent.length === 1 && userContent[0].type === "text"
+        ? userContent[0].text
+        : userContent
     });
-
-    const messages = [
-      { role: "system", content: instructions }
-    ];
-
-    for (const item of input) {
-      if (typeof item.content === "string") {
-        messages.push(item);
-      } else {
-        const content = item.content.map(part => {
-          if (part.type === "input_text") {
-            return { type: "text", text: part.text };
-          }
-
-          if (part.type === "input_image") {
-            return {
-              type: "image_url",
-              image_url: { url: part.image_url }
-            };
-          }
-
-          return null;
-        }).filter(Boolean);
-
-        messages.push({ role: item.role, content });
-      }
-    }
 
     const response = await groq().chat.completions.create({
       model: process.env.GROQ_MODEL || "qwen/qwen3.8-27b",
@@ -327,15 +348,21 @@ ${textbookContext}`;
     res.status(status).json({
       error: err.message || "Jolt couldn't answer just now."
     });
+
+  } finally {
+    await removeUploadedFile(req.file);
   }
 });
 
+// Upload and processing errors
 app.use((err, _req, res, _next) => {
   console.error(err);
 
-  res.status(err.code === "LIMIT_FILE_SIZE" ? 413 : 400).json({
+  res.status(
+    err.code === "LIMIT_FILE_SIZE" ? 413 : 400
+  ).json({
     error: err.code === "LIMIT_FILE_SIZE"
-      ? "File is too large. Maximum upload size is 35 MB."
+      ? "File is too large. Maximum upload size is 350 MB."
       : err.message || "Upload failed."
   });
 });
@@ -343,5 +370,5 @@ app.use((err, _req, res, _next) => {
 const port = Number(process.env.PORT || 3000);
 
 app.listen(port, () => {
-  console.log(`Jolt is running at http://localhost:${port}`);
+  console.log(`Jolt is running on port ${port}`);
 });
